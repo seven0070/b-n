@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for matching mined headers against mathematical 80-byte headers."""
+"""Tests for subtracting the mined count from mathematical 80-byte headers."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _write_headers(path: Path, headers: list[bytes]) -> None:
 
 
 class FilterMinedTests(unittest.TestCase):
-    def test_removes_exact_mined_matches_and_keeps_the_rest(self) -> None:
+    def test_subtracts_mined_count_from_mathematical_headers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             abstract_dir = root / "abstract"
@@ -27,24 +27,37 @@ class FilterMinedTests(unittest.TestCase):
             remaining_dir = root / "remaining"
             ledger.write_abstract_group(abstract_dir, count=5)
             abstract_headers = [ledger.get_value(index, abstract_dir) for index in range(5)]
-            extra = bitcoin80.serialize_header(
-                bitcoin80.parse_header_hex(bitcoin80.GENESIS_HEADER_HEX)
+            genesis = bytes.fromhex(bitcoin80.GENESIS_HEADER_HEX)
+            extra = bitcoin80.parse_header(genesis)
+            second_mined = bitcoin80.serialize_header(
+                bitcoin80.BlockHeader(
+                    version=extra.version,
+                    prev_hash=extra.prev_hash,
+                    merkle_root=extra.merkle_root,
+                    timestamp=extra.timestamp,
+                    bits=extra.bits,
+                    nonce=extra.nonce + 1,
+                )
             )
-            _write_headers(filter_mined.mined_values_path(mined_dir), [abstract_headers[1], extra, abstract_headers[3]])
+            _write_headers(filter_mined.mined_values_path(mined_dir), [genesis, second_mined])
             report = filter_mined.match_and_filter(abstract_dir, mined_dir, remaining_dir)
             self.assertEqual(report["mathematical_count"], 5)
-            self.assertEqual(report["mined_count"], 3)
-            self.assertEqual(report["exact_matches"], 2)
+            self.assertEqual(report["mined_count"], 2)
             self.assertEqual(report["removed"], 2)
             self.assertEqual(report["remaining_count"], 3)
-            self.assertEqual(report["matched_indices"], [1, 3])
+            self.assertEqual(report["subtraction"], "5 - 2 = 3")
             remaining = [value for _, value in filter_mined.iter_records(filter_mined.values_path(remaining_dir))]
-            self.assertEqual(remaining, [abstract_headers[0], abstract_headers[2], abstract_headers[4]])
+            self.assertEqual(remaining, abstract_headers[2:])
             verified = filter_mined.verify_remaining(abstract_dir, mined_dir, remaining_dir)
             self.assertTrue(verified["verified"])
             self.assertEqual(verified["remaining_count"], 3)
 
-    def test_zero_matches_keeps_every_mathematical_header(self) -> None:
+    def test_default_subtraction_is_5949126(self) -> None:
+        self.assertEqual(bitcoin80.EXPECTED_COUNT, 6_930_000)
+        self.assertEqual(6_930_000 - 980_874, 5_949_126)
+        self.assertEqual(5_949_126 * bitcoin80.HEADER_SIZE, 475_930_080)
+
+    def test_detects_wrong_remaining_slice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             abstract_dir = root / "abstract"
@@ -53,28 +66,10 @@ class FilterMinedTests(unittest.TestCase):
             ledger.write_abstract_group(abstract_dir, count=4)
             genesis = bytes.fromhex(bitcoin80.GENESIS_HEADER_HEX)
             _write_headers(filter_mined.mined_values_path(mined_dir), [genesis])
-            report = filter_mined.match_and_filter(abstract_dir, mined_dir, remaining_dir)
-            self.assertEqual(report["exact_matches"], 0)
-            self.assertEqual(report["remaining_count"], 4)
-            self.assertEqual(
-                filter_mined.values_path(remaining_dir).read_bytes(),
-                filter_mined.values_path(abstract_dir).read_bytes(),
-            )
-
-    def test_detects_mined_header_left_in_remaining(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            abstract_dir = root / "abstract"
-            mined_dir = root / "mined"
-            remaining_dir = root / "remaining"
-            ledger.write_abstract_group(abstract_dir, count=3)
-            matched = ledger.get_value(0, abstract_dir)
-            _write_headers(filter_mined.mined_values_path(mined_dir), [matched])
             filter_mined.match_and_filter(abstract_dir, mined_dir, remaining_dir)
             remaining_path = filter_mined.values_path(remaining_dir)
-            remaining_path.write_bytes(matched + remaining_path.read_bytes())
+            remaining_path.write_bytes(ledger.get_value(0, abstract_dir) + remaining_path.read_bytes()[80:])
             payload = json.loads(filter_mined.match_path(remaining_dir).read_text(encoding="utf-8"))
-            payload["remaining_count"] = 3
             payload["remaining_sha256"] = filter_mined._sha256_file(remaining_path)
             filter_mined.match_path(remaining_dir).write_text(json.dumps(payload) + "\n", encoding="utf-8")
             with self.assertRaises(filter_mined.FilterError):

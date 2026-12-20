@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Match mined 80-byte headers against the mathematical abstract group and keep the remainder."""
+"""Subtract the mined 80-byte count from the mathematical 80-byte group."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ README_NAME = "README.md"
 
 
 class FilterError(ValueError):
-    """Raised when mined and mathematical 80-byte groups cannot be matched or filtered."""
+    """Raised when mined and mathematical 80-byte groups cannot be subtracted."""
 
 
 def values_path(directory: Path) -> Path:
@@ -50,16 +50,25 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def load_record_set(path: Path) -> set[bytes]:
-    unique: set[bytes] = set()
-    count = 0
-    for _, value in iter_records(path):
-        bitcoin80.check_header_conditions(value)
-        unique.add(value)
-        count += 1
-    if len(unique) != count:
-        raise FilterError(f"{path} has duplicate 80-byte records")
-    return unique
+def record_count(path: Path) -> int:
+    if not path.exists():
+        raise FilterError(f"missing 80-byte group {path}")
+    size = path.stat().st_size
+    if size % HEADER_SIZE != 0:
+        raise FilterError(f"{path} is not a multiple of 80 bytes")
+    return size // HEADER_SIZE
+
+
+def get_record(path: Path, index: int) -> bytes:
+    count = record_count(path)
+    if index < 0 or index >= count:
+        raise FilterError(f"index {index} is outside 0..{count - 1}")
+    with path.open("rb") as handle:
+        handle.seek(index * HEADER_SIZE)
+        value = handle.read(HEADER_SIZE)
+    if len(value) != HEADER_SIZE:
+        raise FilterError(f"{path} record {index} is {len(value)} bytes")
+    return value
 
 
 def iter_records(path: Path):
@@ -80,6 +89,30 @@ def iter_records(path: Path):
             index += 1
 
 
+def load_record_set(path: Path) -> set[bytes]:
+    unique: set[bytes] = set()
+    count = 0
+    for _, value in iter_records(path):
+        bitcoin80.check_header_conditions(value)
+        unique.add(value)
+        count += 1
+    if len(unique) != count:
+        raise FilterError(f"{path} has duplicate 80-byte records")
+    return unique
+
+
+def count_exact_matches(abstract_path: Path, mined: set[bytes]) -> tuple[int, list[int]]:
+    matched_count = 0
+    matched_indices: list[int] = []
+    for index, value in iter_records(abstract_path):
+        bitcoin80.check_header_conditions(value)
+        if value in mined:
+            matched_count += 1
+            if len(matched_indices) < 32:
+                matched_indices.append(index)
+    return matched_count, matched_indices
+
+
 def match_and_filter(
     abstract_dir: Path = ABSTRACT_DIR,
     mined_dir: Path = MINED_DIR,
@@ -87,71 +120,83 @@ def match_and_filter(
 ) -> dict[str, object]:
     abstract_values = values_path(abstract_dir)
     mined_values = mined_values_path(mined_dir)
+    mathematical_count = record_count(abstract_values)
     mined = load_record_set(mined_values)
+    mined_count = len(mined)
+    if mined_count > mathematical_count:
+        raise FilterError("mined count is larger than the mathematical group")
+    exact_matches, matched_indices = count_exact_matches(abstract_values, mined)
+    remaining_count = mathematical_count - mined_count
+    start_index = mined_count
     remaining_dir.mkdir(parents=True, exist_ok=True)
     out = values_path(remaining_dir)
     digest = hashlib.sha256()
     buffer = bytearray()
-    mathematical_count = 0
-    matched_count = 0
-    remaining_count = 0
+    written = 0
     first = None
     last = None
-    matched_indices: list[int] = []
-    with out.open("wb") as handle:
-        for index, value in iter_records(abstract_values):
+    with abstract_values.open("rb") as source, out.open("wb") as handle:
+        source.seek(start_index * HEADER_SIZE)
+        while written < remaining_count:
+            value = source.read(HEADER_SIZE)
+            if len(value) != HEADER_SIZE:
+                raise FilterError("mathematical group ended before the remainder was written")
             bitcoin80.check_header_conditions(value)
-            mathematical_count += 1
-            if value in mined:
-                matched_count += 1
-                if len(matched_indices) < 32:
-                    matched_indices.append(index)
-                continue
             if first is None:
                 first = value
             last = value
             buffer.extend(value)
-            remaining_count += 1
+            written += 1
             if len(buffer) >= WRITE_BUFFER:
                 handle.write(buffer)
                 digest.update(buffer)
                 buffer.clear()
+        leftover = source.read(1)
+        if leftover:
+            raise FilterError("mathematical group has records after the remainder slice")
         if buffer:
             handle.write(buffer)
             digest.update(buffer)
     remaining_bytes = out.stat().st_size
     expected_bytes = remaining_count * HEADER_SIZE
-    if remaining_bytes != expected_bytes:
+    if written != remaining_count or remaining_bytes != expected_bytes:
         raise FilterError(
-            f"remaining wrote {remaining_bytes} bytes, expected {expected_bytes}"
+            f"remaining wrote {written} records / {remaining_bytes} bytes, "
+            f"expected {remaining_count} / {expected_bytes}"
         )
-    if mathematical_count != remaining_count + matched_count:
-        raise FilterError("match counts do not add up")
     report = {
         "mathematical_group": "abstract",
         "mined_group": "mined",
         "remaining_group": "remaining",
         "record_bytes": HEADER_SIZE,
         "mathematical_count": mathematical_count,
-        "mined_count": len(mined),
-        "exact_matches": matched_count,
-        "removed": matched_count,
+        "mined_count": mined_count,
+        "removed": mined_count,
+        "removed_mathematical_indices": f"0..{mined_count - 1}" if mined_count else "",
+        "kept_mathematical_indices": (
+            f"{start_index}..{mathematical_count - 1}" if remaining_count else ""
+        ),
+        "exact_matches": exact_matches,
+        "matched_indices": matched_indices,
         "remaining_count": remaining_count,
         "remaining_bytes": remaining_bytes,
         "remaining_sha256": digest.hexdigest(),
         "first_remaining_hex": first.hex() if first is not None else "",
         "last_remaining_hex": last.hex() if last is not None else "",
-        "matched_indices": matched_indices,
+        "subtraction": f"{mathematical_count} - {mined_count} = {remaining_count}",
         "storage": str(out),
     }
     match_path(remaining_dir).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     (remaining_dir / README_NAME).write_text(
         (
             "# remaining\n\n"
-            "Mathematical 80-byte headers after removing exact mined matches.\n\n"
+            "Mathematical 80-byte headers after subtracting the mined count.\n\n"
             f"- mathematical: {mathematical_count}\n"
-            f"- mined: {len(mined)}\n"
-            f"- exact matches removed: {matched_count}\n"
+            f"- mined: {mined_count}\n"
+            f"- subtraction: {mathematical_count} - {mined_count} = {remaining_count}\n"
+            f"- removed mathematical indices: {report['removed_mathematical_indices']}\n"
+            f"- kept mathematical indices: {report['kept_mathematical_indices']}\n"
+            f"- exact 80-byte matches with mined: {exact_matches}\n"
             f"- remaining: {remaining_count}\n"
             f"- bytes: {remaining_bytes}\n"
             f"- sha256: {report['remaining_sha256']}\n"
@@ -168,62 +213,69 @@ def verify_remaining(
     remaining_dir: Path = REMAINING_DIR,
 ) -> dict[str, object]:
     report = json.loads(match_path(remaining_dir).read_text(encoding="utf-8"))
-    mined = load_record_set(mined_values_path(mined_dir))
+    abstract_values = values_path(abstract_dir)
+    mined_values = mined_values_path(mined_dir)
     remaining_path = values_path(remaining_dir)
+    mathematical_count = record_count(abstract_values)
+    mined_count = record_count(mined_values)
+    remaining_count = record_count(remaining_path)
+    expected_remaining = mathematical_count - mined_count
+    if remaining_count != expected_remaining:
+        raise FilterError(
+            f"remaining count {remaining_count} != {mathematical_count} - {mined_count}"
+        )
     digest = _sha256_file(remaining_path)
     if digest != report["remaining_sha256"]:
         raise FilterError("remaining sha256 does not match match.json")
-    remaining_iter = iter_records(remaining_path)
-    remaining_count = 0
-    leftover_matches = 0
-    mathematical_count = 0
-    matched_count = 0
-    for _, value in iter_records(values_path(abstract_dir)):
-        mathematical_count += 1
-        if value in mined:
-            matched_count += 1
-            continue
-        try:
-            _, remaining_value = next(remaining_iter)
-        except StopIteration as exc:
-            raise FilterError("remaining is missing a mathematical header") from exc
-        bitcoin80.check_header_conditions(remaining_value)
-        remaining_count += 1
-        if remaining_value in mined:
-            leftover_matches += 1
-        if remaining_value != value:
-            raise FilterError("remaining order does not follow the mathematical group")
-    if leftover_matches:
-        raise FilterError(f"remaining still contains {leftover_matches} mined headers")
-    try:
-        next(remaining_iter)
-    except StopIteration:
-        pass
-    else:
-        raise FilterError("remaining has extra records")
-    if remaining_count != int(report["remaining_count"]):
-        raise FilterError("remaining count does not match match.json")
+    if remaining_count:
+        first = get_record(remaining_path, 0)
+        last = get_record(remaining_path, remaining_count - 1)
+        expected_first = get_record(abstract_values, mined_count)
+        expected_last = get_record(abstract_values, mathematical_count - 1)
+        if first != expected_first:
+            raise FilterError("first remaining header is not the mathematical header after the mined count")
+        if last != expected_last:
+            raise FilterError("last remaining header is not the last mathematical header")
+        bitcoin80.check_header_conditions(first)
+        bitcoin80.check_header_conditions(last)
+    checked = 0
+    with abstract_values.open("rb") as source:
+        source.seek(mined_count * HEADER_SIZE)
+        for index, value in iter_records(remaining_path):
+            bitcoin80.check_header_conditions(value)
+            expected = source.read(HEADER_SIZE)
+            if expected != value:
+                raise FilterError(
+                    f"remaining record {index} is not mathematical record {mined_count + index}"
+                )
+            checked += 1
+        if source.read(1):
+            raise FilterError("mathematical group has records after the remainder slice")
+    if checked != remaining_count:
+        raise FilterError("remaining verification did not read every record")
     if mathematical_count != int(report["mathematical_count"]):
         raise FilterError("mathematical count does not match match.json")
-    if matched_count != int(report["exact_matches"]):
-        raise FilterError("exact match count does not match match.json")
-    if len(mined) != int(report["mined_count"]):
+    if mined_count != int(report["mined_count"]):
         raise FilterError("mined count does not match match.json")
+    if remaining_count != int(report["remaining_count"]):
+        raise FilterError("remaining count does not match match.json")
+    if remaining_count != mathematical_count - mined_count:
+        raise FilterError("remaining count does not equal the subtraction")
     return {
         "verified": True,
         "mathematical_count": mathematical_count,
-        "mined_count": len(mined),
-        "exact_matches": matched_count,
-        "removed": matched_count,
+        "mined_count": mined_count,
+        "removed": mined_count,
         "remaining_count": remaining_count,
         "remaining_bytes": remaining_path.stat().st_size,
         "remaining_sha256": digest,
+        "subtraction": f"{mathematical_count} - {mined_count} = {remaining_count}",
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Filter mined 80-byte headers out of the mathematical abstract group"
+        description="Subtract the mined count from the mathematical 80-byte group"
     )
     parser.add_argument("--abstract-dir", default=str(ABSTRACT_DIR))
     parser.add_argument("--mined-dir", default=str(MINED_DIR))

@@ -44,7 +44,7 @@ python3 sync_mined.py --verify-only
 
 ## Remaining after mined filter
 
-`filter_mined.py` matches every mined 80-byte header against the mathematical abstract group and writes the headers that remain after exact matches are removed.
+`filter_mined.py` subtracts the mined count from the mathematical 80-byte group: `6,930,000 - 980,874 = 5,949,126`. It keeps mathematical records `980,874` through `6,929,999` and stores those `5,949,126` headers in `remaining/`.
 
 ```bash
 python3 filter_mined.py
