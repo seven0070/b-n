@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+headers-80.bin
+headers-6930000-80.bin
+mined/headers.bin
+mined/hashes.txt
+abstract/values.bin
