@@ -13,7 +13,8 @@ from typing import Iterable, Iterator, Sequence
 HEADER_SIZE = 80
 HASH_SIZE = 32
 NONCE_MAX = 0xFFFFFFFF
-MAX_GENERATE = 1_000_000
+EXPECTED_COUNT = 6_930_000
+MAX_GENERATE = EXPECTED_COUNT
 
 GENESIS_HEADER_HEX = (
     "01000000"
@@ -141,31 +142,39 @@ def parse_header_hex(value: str) -> BlockHeader:
 def increment_80(value: bytes) -> bytes:
     if len(value) != HEADER_SIZE:
         raise HeaderError(f"value must be {HEADER_SIZE} bytes, got {len(value)}")
-    number = int.from_bytes(value, "big")
-    number = (number + 1) % (1 << (HEADER_SIZE * 8))
-    return number.to_bytes(HEADER_SIZE, "big")
+    buf = bytearray(value)
+    _increment_80_inplace(buf)
+    return bytes(buf)
+
+
+def _increment_80_inplace(buf: bytearray) -> None:
+    for index in range(HEADER_SIZE - 1, -1, -1):
+        if buf[index] != 0xFF:
+            buf[index] += 1
+            return
+        buf[index] = 0
 
 
 def generate_80_bytes(
     start: bytes | None = None,
-    count: int = 1,
+    count: int = EXPECTED_COUNT,
 ) -> Iterator[bytes]:
     if count < 0:
         raise HeaderError("count must be >= 0")
     if count > MAX_GENERATE:
         raise HeaderError(f"count must be <= {MAX_GENERATE}")
-    current = bytes(HEADER_SIZE) if start is None else start
+    current = bytearray(HEADER_SIZE) if start is None else bytearray(start)
     if len(current) != HEADER_SIZE:
         raise HeaderError(f"start must be {HEADER_SIZE} bytes, got {len(current)}")
     for _ in range(count):
-        yield current
-        current = increment_80(current)
+        yield bytes(current)
+        _increment_80_inplace(current)
 
 
 def generate_nonce_headers(
     template: BlockHeader,
     start_nonce: int = 0,
-    count: int = 1,
+    count: int = EXPECTED_COUNT,
 ) -> Iterator[bytes]:
     if count < 0:
         raise HeaderError("count must be >= 0")
@@ -204,21 +213,24 @@ def format_header(header: BlockHeader) -> str:
     return "\n".join(lines)
 
 
-def _emit_generated(values: Iterable[bytes], with_hash: bool) -> None:
+def _emit_generated(values: Iterable[bytes], with_hash: bool, binary: bool) -> None:
+    out = sys.stdout.buffer if binary else sys.stdout
     for item in values:
         if len(item) != HEADER_SIZE:
             raise HeaderError(f"generated value was {len(item)} bytes")
-        if with_hash:
-            sys.stdout.write(f"{item.hex()} {display_hash(header_hash(item))}\n")
+        if binary:
+            out.write(item)
+        elif with_hash:
+            out.write(f"{item.hex()} {display_hash(header_hash(item))}\n")
         else:
-            sys.stdout.write(f"{item.hex()}\n")
+            out.write(f"{item.hex()}\n")
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Bitcoin 80-byte header generator. "
-            "There are 2^640 possible 80-byte values, so generation is bounded."
+            f"Default generate count is {EXPECTED_COUNT} headers of {HEADER_SIZE} bytes."
         )
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -245,8 +257,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Emit sequential 80-byte values, incrementing as a 640-bit counter",
     )
     gen_bytes.add_argument("--start", default="00" * HEADER_SIZE, help="80-byte hex start")
-    gen_bytes.add_argument("--count", type=int, required=True)
+    gen_bytes.add_argument("--count", type=int, default=EXPECTED_COUNT)
     gen_bytes.add_argument("--hash", action="store_true")
+    gen_bytes.add_argument("--binary", action="store_true", help="write raw 80-byte records")
 
     gen_nonce = sub.add_parser(
         "generate-nonce",
@@ -254,8 +267,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     gen_nonce.add_argument("--template", default=GENESIS_HEADER_HEX)
     gen_nonce.add_argument("--start-nonce", type=int, default=0)
-    gen_nonce.add_argument("--count", type=int, required=True)
+    gen_nonce.add_argument("--count", type=int, default=EXPECTED_COUNT)
     gen_nonce.add_argument("--hash", action="store_true")
+    gen_nonce.add_argument("--binary", action="store_true", help="write raw 80-byte records")
 
     return parser
 
@@ -305,13 +319,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "generate-bytes":
             start = _parse_hex(args.start, HEADER_SIZE, "start")
-            _emit_generated(generate_80_bytes(start, args.count), args.hash)
+            if args.binary and args.hash:
+                raise HeaderError("--binary and --hash cannot be combined")
+            _emit_generated(generate_80_bytes(start, args.count), args.hash, args.binary)
             return 0
         if args.command == "generate-nonce":
+            if args.binary and args.hash:
+                raise HeaderError("--binary and --hash cannot be combined")
             template = parse_header_hex(args.template)
             _emit_generated(
                 generate_nonce_headers(template, args.start_nonce, args.count),
                 args.hash,
+                args.binary,
             )
             return 0
         parser.error(f"unknown command {args.command}")

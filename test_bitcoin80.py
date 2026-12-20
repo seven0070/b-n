@@ -78,6 +78,12 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(parsed.merkle_root, template.merkle_root)
         self.assertEqual(len(set(values)), 8)
 
+    def test_expected_count_is_6930000_headers_of_80_bytes(self) -> None:
+        self.assertEqual(bitcoin80.EXPECTED_COUNT, 6_930_000)
+        self.assertEqual(bitcoin80.MAX_GENERATE, 6_930_000)
+        self.assertEqual(bitcoin80.HEADER_SIZE, 80)
+        self.assertEqual(bitcoin80.EXPECTED_COUNT * bitcoin80.HEADER_SIZE, 554_400_000)
+
     def test_generate_rejects_unbounded_or_huge_counts(self) -> None:
         with self.assertRaises(bitcoin80.HeaderError):
             list(bitcoin80.generate_80_bytes(count=bitcoin80.MAX_GENERATE + 1))
@@ -102,6 +108,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         for line in lines:
             self.assertEqual(len(bytes.fromhex(line)), 80)
+
+    def test_cli_generate_bytes_defaults_count_to_expected(self) -> None:
+        parser = bitcoin80._build_parser()
+        args = parser.parse_args(["generate-bytes"])
+        self.assertEqual(args.count, bitcoin80.EXPECTED_COUNT)
+        nonce_args = parser.parse_args(["generate-nonce"])
+        self.assertEqual(nonce_args.count, bitcoin80.EXPECTED_COUNT)
 
 
 if __name__ == "__main__":
