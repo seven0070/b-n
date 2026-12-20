@@ -19,8 +19,10 @@ MINED_DIR = Path("mined")
 REMAINING_DIR = Path("remaining")
 VALUES_NAME = "values.bin"
 MINED_VALUES_NAME = "headers.bin"
+HASHES_NAME = "hashes.txt"
 MATCH_NAME = "match.json"
 README_NAME = "README.md"
+HASH_LINE_SIZE = 65
 
 
 class FilterError(ValueError):
@@ -37,6 +39,10 @@ def mined_values_path(directory: Path) -> Path:
 
 def match_path(directory: Path) -> Path:
     return directory / MATCH_NAME
+
+
+def hashes_path(directory: Path) -> Path:
+    return directory / HASHES_NAME
 
 
 def _sha256_file(path: Path) -> str:
@@ -204,7 +210,113 @@ def match_and_filter(
         ),
         encoding="utf-8",
     )
+    hash_report = write_remaining_hashes(remaining_dir)
+    report.update(hash_report)
+    match_path(remaining_dir).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
+
+
+def write_remaining_hashes(remaining_dir: Path = REMAINING_DIR) -> dict[str, object]:
+    remaining_path = values_path(remaining_dir)
+    remaining_count = record_count(remaining_path)
+    out = hashes_path(remaining_dir)
+    digest = hashlib.sha256()
+    first_hash = ""
+    last_hash = ""
+    written = 0
+    with out.open("wb") as handle:
+        for index, value in iter_records(remaining_path):
+            bitcoin80.check_header_conditions(value)
+            display = bitcoin80.display_hash(bitcoin80.header_hash(value))
+            line = (display + "\n").encode("ascii")
+            if len(line) != HASH_LINE_SIZE:
+                raise FilterError(f"remaining hash line {index} was {len(line)} bytes")
+            handle.write(line)
+            digest.update(line)
+            if written == 0:
+                first_hash = display
+            last_hash = display
+            written += 1
+    if written != remaining_count:
+        raise FilterError(f"wrote {written} remaining hashes, expected {remaining_count}")
+    report = {
+        "hash_algorithm": "sha256d",
+        "hash_count": written,
+        "hash_index_range": f"0..{written - 1}" if written else "",
+        "first_hash": first_hash,
+        "last_hash": last_hash,
+        "hashes_sha256": digest.hexdigest(),
+        "hashes_storage": str(out),
+    }
+    if match_path(remaining_dir).exists():
+        payload = json.loads(match_path(remaining_dir).read_text(encoding="utf-8"))
+        payload.update(report)
+        match_path(remaining_dir).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        (remaining_dir / README_NAME).write_text(
+            (
+                "# remaining\n\n"
+                "Mathematical 80-byte headers after subtracting the mined count.\n"
+                "Each remaining header is double-hashed with SHA256d.\n\n"
+                f"- mathematical: {payload.get('mathematical_count', '')}\n"
+                f"- mined: {payload.get('mined_count', '')}\n"
+                f"- subtraction: {payload.get('subtraction', '')}\n"
+                f"- removed mathematical indices: {payload.get('removed_mathematical_indices', '')}\n"
+                f"- kept mathematical indices: {payload.get('kept_mathematical_indices', '')}\n"
+                f"- exact 80-byte matches with mined: {payload.get('exact_matches', '')}\n"
+                f"- remaining: {payload.get('remaining_count', written)}\n"
+                f"- bytes: {payload.get('remaining_bytes', '')}\n"
+                f"- sha256: {payload.get('remaining_sha256', '')}\n"
+                f"- hashes: {written}\n"
+                f"- hash index range: {report['hash_index_range']}\n"
+                f"- first hash: {first_hash}\n"
+                f"- last hash: {last_hash}\n"
+                f"- hashes sha256: {report['hashes_sha256']}\n"
+                f"- storage: {VALUES_NAME}\n"
+                f"- hashes storage: {HASHES_NAME}\n"
+            ),
+            encoding="utf-8",
+        )
+    return report
+
+
+def verify_remaining_hashes(remaining_dir: Path = REMAINING_DIR) -> dict[str, object]:
+    remaining_path = values_path(remaining_dir)
+    hash_file = hashes_path(remaining_dir)
+    if not hash_file.exists():
+        raise FilterError(f"missing remaining hashes {hash_file}")
+    remaining_count = record_count(remaining_path)
+    digest = hashlib.sha256()
+    checked = 0
+    first_hash = ""
+    last_hash = ""
+    with hash_file.open("rb") as handle:
+        for index, value in iter_records(remaining_path):
+            line = handle.readline()
+            if len(line) != HASH_LINE_SIZE or not line.endswith(b"\n"):
+                raise FilterError(f"remaining hash line {index} is malformed")
+            digest.update(line)
+            stored = line[:-1].decode("ascii")
+            expected = bitcoin80.display_hash(bitcoin80.header_hash(value))
+            if stored != expected:
+                raise FilterError(f"remaining hash {index} does not match double-SHA256")
+            if checked == 0:
+                first_hash = stored
+            last_hash = stored
+            checked += 1
+        extra = handle.read(1)
+        if extra:
+            raise FilterError("remaining hashes file has extra lines")
+    if checked != remaining_count:
+        raise FilterError("remaining hash count does not match remaining headers")
+    return {
+        "hashes_verified": True,
+        "hash_algorithm": "sha256d",
+        "hash_count": checked,
+        "hash_index_range": f"0..{checked - 1}" if checked else "",
+        "first_hash": first_hash,
+        "last_hash": last_hash,
+        "hashes_sha256": digest.hexdigest(),
+    }
 
 
 def verify_remaining(
@@ -261,6 +373,11 @@ def verify_remaining(
         raise FilterError("remaining count does not match match.json")
     if remaining_count != mathematical_count - mined_count:
         raise FilterError("remaining count does not equal the subtraction")
+    hash_report = verify_remaining_hashes(remaining_dir)
+    if int(report.get("hash_count", remaining_count)) != remaining_count:
+        raise FilterError("manifest hash count does not match remaining headers")
+    if report.get("hashes_sha256") and report["hashes_sha256"] != hash_report["hashes_sha256"]:
+        raise FilterError("remaining hashes sha256 does not match match.json")
     return {
         "verified": True,
         "mathematical_count": mathematical_count,
@@ -270,6 +387,7 @@ def verify_remaining(
         "remaining_bytes": remaining_path.stat().st_size,
         "remaining_sha256": digest,
         "subtraction": f"{mathematical_count} - {mined_count} = {remaining_count}",
+        **hash_report,
     }
 
 
@@ -281,14 +399,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mined-dir", default=str(MINED_DIR))
     parser.add_argument("--remaining-dir", default=str(REMAINING_DIR))
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--hash-only", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.verify_only and args.hash_only:
+            raise FilterError("--verify-only and --hash-only cannot be combined")
         if args.verify_only:
             report = verify_remaining(
                 Path(args.abstract_dir),
                 Path(args.mined_dir),
                 Path(args.remaining_dir),
             )
+        elif args.hash_only:
+            report = write_remaining_hashes(Path(args.remaining_dir))
         else:
             report = match_and_filter(
                 Path(args.abstract_dir),

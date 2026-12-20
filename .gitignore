@@ -6,3 +6,4 @@ mined/headers.bin
 mined/hashes.txt
 abstract/values.bin
 remaining/values.bin
+remaining/hashes.txt
