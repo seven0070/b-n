@@ -42,8 +42,17 @@ python3 sync_mined.py
 python3 sync_mined.py --verify-only
 ```
 
+## Remaining after mined filter
+
+`filter_mined.py` matches every mined 80-byte header against the mathematical abstract group and writes the headers that remain after exact matches are removed.
+
+```bash
+python3 filter_mined.py
+python3 filter_mined.py --verify-only
+```
+
 ## Tests
 
 ```bash
-python3 -m unittest test_bitcoin80.py test_sync_mined.py test_ledger.py
+python3 -m unittest test_bitcoin80.py test_sync_mined.py test_ledger.py test_filter_mined.py
 ```

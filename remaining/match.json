@@ -1,0 +1,17 @@
+{
+  "mathematical_group": "abstract",
+  "mined_group": "mined",
+  "remaining_group": "remaining",
+  "record_bytes": 80,
+  "mathematical_count": 6930000,
+  "mined_count": 980874,
+  "exact_matches": 0,
+  "removed": 0,
+  "remaining_count": 6930000,
+  "remaining_bytes": 554400000,
+  "remaining_sha256": "12eedd81d95d2f0ad432f86197b749bafeb65fec1c913ec9f2ab8d2c96a44805",
+  "first_remaining_hex": "0100000000000000000000000000000000000000000000000000000000000000000000007f8ee2bb22191a84287336c7b61d41548cfd90d13a78489178408f545871f3c629ab5f49ffff001d00000000",
+  "last_remaining_hex": "01000000c36675962f5277bc66dd11906ab469855f8e5551b93839dd06b196bd5892a745f40dcd4a7e158a1242aabba66ab78a5e5956d0a59dc2f3ef6625e662f3daa83f7869c949ffff001d4fbe6900",
+  "matched_indices": [],
+  "storage": "remaining/values.bin"
+}
