@@ -21,6 +21,17 @@ python3 bitcoin80.py encode \
   --nonce 2083236893
 ```
 
+## Abstract ledger
+
+The abstract group is stored by `ledger.py` as concatenated 80-byte records in `abstract/values.bin`.
+
+```bash
+python3 ledger.py write
+python3 ledger.py info
+python3 ledger.py get 0
+python3 ledger.py verify
+```
+
 ## Mined group
 
 Already mined Bitcoin headers are stored in `mined/`. Each record is the 80-byte header from the Bitcoin rules, cross-checked against the live chain.
@@ -33,5 +44,5 @@ python3 sync_mined.py --verify-only
 ## Tests
 
 ```bash
-python3 -m unittest test_bitcoin80.py test_sync_mined.py
+python3 -m unittest test_bitcoin80.py test_sync_mined.py test_ledger.py
 ```
