@@ -42,8 +42,18 @@ python3 sync_mined.py
 python3 sync_mined.py --verify-only
 ```
 
+## Remaining after mined filter
+
+`filter_mined.py` subtracts the mined count from the mathematical 80-byte group: `6,930,000 - 980,874 = 5,949,126`. It keeps mathematical records `980,874` through `6,929,999` and stores those `5,949,126` headers in `remaining/`. Each remaining header is then double-hashed with SHA256d. The hash indices run from `0` through `5,949,125`.
+
+```bash
+python3 filter_mined.py
+python3 filter_mined.py --hash-only
+python3 filter_mined.py --verify-only
+```
+
 ## Tests
 
 ```bash
-python3 -m unittest test_bitcoin80.py test_sync_mined.py test_ledger.py
+python3 -m unittest test_bitcoin80.py test_sync_mined.py test_ledger.py test_filter_mined.py
 ```

@@ -5,3 +5,5 @@ headers-6930000-80.bin
 mined/headers.bin
 mined/hashes.txt
 abstract/values.bin
+remaining/values.bin
+remaining/hashes.txt
