@@ -21,8 +21,17 @@ python3 bitcoin80.py encode \
   --nonce 2083236893
 ```
 
+## Mined group
+
+Already mined Bitcoin headers are stored in `mined/`. Each record is the 80-byte header from the Bitcoin rules, cross-checked against the live chain.
+
+```bash
+python3 sync_mined.py
+python3 sync_mined.py --verify-only
+```
+
 ## Tests
 
 ```bash
-python3 -m unittest test_bitcoin80.py
+python3 -m unittest test_bitcoin80.py test_sync_mined.py
 ```
