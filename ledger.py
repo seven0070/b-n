@@ -59,7 +59,8 @@ def write_abstract_group(
     first = None
     last = None
     with path.open("wb") as handle:
-        for value in bitcoin80.generate_80_bytes(count=count):
+        for value in bitcoin80.generate_abstract_headers(count=count):
+            bitcoin80.check_header_conditions(value)
             if len(value) != bitcoin80.HEADER_SIZE:
                 raise LedgerError(f"abstract value was {len(value)} bytes")
             if first is None:
@@ -83,7 +84,16 @@ def write_abstract_group(
         )
     manifest = {
         "group": GROUP_NAME,
-        "kind": "abstract",
+        "kind": "abstract-header",
+        "conditions": [
+            "80-byte serialized header",
+            "version int32 little-endian",
+            "previous hash 32 bytes internal order",
+            "merkle root 32 bytes internal order",
+            "timestamp uint32 little-endian",
+            "bits uint32 little-endian",
+            "nonce uint32 little-endian",
+        ],
         "record_bytes": bitcoin80.HEADER_SIZE,
         "count": count,
         "total_bytes": actual_bytes,
@@ -96,7 +106,9 @@ def write_abstract_group(
     (directory / README_NAME).write_text(
         (
             "# abstract\n\n"
-            "Ledger of abstract 80-byte group values.\n\n"
+            "Ledger of mathematical abstract 80-byte headers.\n\n"
+            "Each record follows the Bitcoin 80-byte header conditions.\n"
+            "Values are generated locally and are not fetched from the chain.\n\n"
             f"- count: {count}\n"
             f"- bytes: {actual_bytes}\n"
             f"- sha256: {manifest['sha256']}\n"
@@ -165,14 +177,15 @@ def verify_abstract_group(directory: Path = GROUP_DIR) -> dict[str, object]:
     if digest != manifest["sha256"]:
         raise LedgerError("ledger sha256 does not match manifest")
     checked = 0
-    previous = None
+    previous_hash = b"\x00" * bitcoin80.HASH_SIZE
     for index, value in enumerate(iter_values(directory)):
-        expected = index.to_bytes(bitcoin80.HEADER_SIZE, "big")
+        header = bitcoin80.check_header_conditions(value)
+        expected = bitcoin80.make_abstract_header(index, previous_hash)
         if value != expected:
-            raise LedgerError(f"abstract record {index} does not match the ledger sequence")
-        if previous is not None and bitcoin80.increment_80(previous) != value:
-            raise LedgerError(f"abstract record {index} is not the next 80-byte value")
-        previous = value
+            raise LedgerError(f"abstract record {index} does not match the header conditions")
+        if header.prev_hash != previous_hash:
+            raise LedgerError(f"abstract record {index} previous hash does not link")
+        previous_hash = bitcoin80.header_hash(value)
         checked += 1
     if checked != count:
         raise LedgerError("ledger verification did not read every record")
@@ -184,6 +197,7 @@ def verify_abstract_group(directory: Path = GROUP_DIR) -> dict[str, object]:
         raise LedgerError("last abstract value does not match manifest")
     return {
         "group": GROUP_NAME,
+        "kind": "abstract-header",
         "verified": True,
         "count": count,
         "record_bytes": bitcoin80.HEADER_SIZE,

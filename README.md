@@ -13,6 +13,7 @@ python3 bitcoin80.py genesis --decode
 python3 bitcoin80.py hash "$(python3 bitcoin80.py genesis)"
 python3 bitcoin80.py generate-bytes --count 5
 python3 bitcoin80.py generate-bytes --binary > headers-80.bin
+python3 bitcoin80.py generate-abstract --count 5
 python3 bitcoin80.py generate-nonce --count 5 --hash
 python3 bitcoin80.py encode \
   --merkle-root 4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b \
@@ -23,7 +24,7 @@ python3 bitcoin80.py encode \
 
 ## Abstract ledger
 
-The abstract group is stored by `ledger.py` as concatenated 80-byte records in `abstract/values.bin`.
+The abstract group is a mathematical set of general 80-byte headers. Each record follows the Bitcoin header conditions: version, previous hash, merkle root, timestamp, bits, and nonce. Values are generated locally and are not fetched from the chain. `ledger.py` stores them as concatenated 80-byte records in `abstract/values.bin`.
 
 ```bash
 python3 ledger.py write

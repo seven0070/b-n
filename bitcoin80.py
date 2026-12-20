@@ -15,6 +15,9 @@ HASH_SIZE = 32
 NONCE_MAX = 0xFFFFFFFF
 EXPECTED_COUNT = 6_930_000
 MAX_GENERATE = EXPECTED_COUNT
+ABSTRACT_VERSION = 1
+ABSTRACT_TIME0 = 1231006505
+ABSTRACT_BITS = 0x1D00FFFF
 
 GENESIS_HEADER_HEX = (
     "01000000"
@@ -171,6 +174,52 @@ def generate_80_bytes(
         _increment_80_inplace(current)
 
 
+def abstract_merkle_root(index: int) -> bytes:
+    if index < 0:
+        raise HeaderError("index must be >= 0")
+    return sha256d(b"abstract-merkle" + index.to_bytes(8, "big"))
+
+
+def make_abstract_header(index: int, prev_hash: bytes) -> bytes:
+    timestamp = ABSTRACT_TIME0 + index
+    if timestamp > NONCE_MAX:
+        raise HeaderError("abstract timestamp exceeded uint32")
+    return serialize_header(
+        BlockHeader(
+            version=ABSTRACT_VERSION,
+            prev_hash=prev_hash,
+            merkle_root=abstract_merkle_root(index),
+            timestamp=timestamp,
+            bits=ABSTRACT_BITS,
+            nonce=index,
+        )
+    )
+
+
+def check_header_conditions(data: bytes) -> BlockHeader:
+    if len(data) != HEADER_SIZE:
+        raise HeaderError(f"header must be {HEADER_SIZE} bytes, got {len(data)}")
+    header = parse_header(data)
+    if header.serialize() != data:
+        raise HeaderError("header failed 80-byte condition round trip")
+    if len(header.prev_hash) != HASH_SIZE or len(header.merkle_root) != HASH_SIZE:
+        raise HeaderError("header hash fields must be 32 bytes")
+    return header
+
+
+def generate_abstract_headers(count: int = EXPECTED_COUNT) -> Iterator[bytes]:
+    if count < 0:
+        raise HeaderError("count must be >= 0")
+    if count > MAX_GENERATE:
+        raise HeaderError(f"count must be <= {MAX_GENERATE}")
+    prev_hash = b"\x00" * HASH_SIZE
+    for index in range(count):
+        header = make_abstract_header(index, prev_hash)
+        check_header_conditions(header)
+        yield header
+        prev_hash = header_hash(header)
+
+
 def generate_nonce_headers(
     template: BlockHeader,
     start_nonce: int = 0,
@@ -271,6 +320,14 @@ def _build_parser() -> argparse.ArgumentParser:
     gen_nonce.add_argument("--hash", action="store_true")
     gen_nonce.add_argument("--binary", action="store_true", help="write raw 80-byte records")
 
+    gen_abstract = sub.add_parser(
+        "generate-abstract",
+        help="Emit mathematical 80-byte headers that follow the header conditions",
+    )
+    gen_abstract.add_argument("--count", type=int, default=EXPECTED_COUNT)
+    gen_abstract.add_argument("--hash", action="store_true")
+    gen_abstract.add_argument("--binary", action="store_true", help="write raw 80-byte records")
+
     return parser
 
 
@@ -332,6 +389,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.hash,
                 args.binary,
             )
+            return 0
+        if args.command == "generate-abstract":
+            if args.binary and args.hash:
+                raise HeaderError("--binary and --hash cannot be combined")
+            _emit_generated(generate_abstract_headers(args.count), args.hash, args.binary)
             return 0
         parser.error(f"unknown command {args.command}")
         return 2

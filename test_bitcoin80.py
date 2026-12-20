@@ -64,6 +64,23 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(values[1], bytes(80))
         self.assertEqual(len(values[1]), 80)
 
+    def test_generate_abstract_headers_follow_80_byte_conditions(self) -> None:
+        values = list(bitcoin80.generate_abstract_headers(count=5))
+        self.assertEqual(len(values), 5)
+        previous_hash = b"\x00" * 32
+        for index, item in enumerate(values):
+            self.assertEqual(len(item), 80)
+            header = bitcoin80.check_header_conditions(item)
+            self.assertEqual(header.version, bitcoin80.ABSTRACT_VERSION)
+            self.assertEqual(header.prev_hash, previous_hash)
+            self.assertEqual(header.merkle_root, bitcoin80.abstract_merkle_root(index))
+            self.assertEqual(header.timestamp, bitcoin80.ABSTRACT_TIME0 + index)
+            self.assertEqual(header.bits, bitcoin80.ABSTRACT_BITS)
+            self.assertEqual(header.nonce, index)
+            previous_hash = bitcoin80.header_hash(item)
+        self.assertEqual(len(set(values)), 5)
+        self.assertNotEqual(values[0], bytes.fromhex(bitcoin80.GENESIS_HEADER_HEX))
+
     def test_generate_nonce_headers_are_80_bytes_and_unique(self) -> None:
         template = bitcoin80.parse_header_hex(bitcoin80.GENESIS_HEADER_HEX)
         values = list(
